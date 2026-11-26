@@ -33,3 +33,7 @@ class MetaEvidenceTest(unittest.TestCase):
             self.assertFalse(value['git']['ok'])
             self.assertIn('roles', value)
             self.assertIn('tests', value)
+
+
+if __name__ == "__main__":
+    unittest.main()
