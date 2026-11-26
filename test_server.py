@@ -54,16 +54,20 @@ class DecisionRecordTest(unittest.TestCase):
             meta = Path(root) / 'data' / 'p' / 'meta'
             meta.mkdir(parents=True)
             (meta / 'decisions.ndjson').write_text(
-                json.dumps({'id': 'dec-1', 'at': '2026-11-21T10:00:00Z', 'kind': 'DRAFT_CHECKED'}) + '\n' +
+                json.dumps({'id': 'dec-1', 'at': '2026-11-21T10:00:00Z', 'kind': 'DRAFT_CHECKED',
+                            'checker': {'outcome': 'DROP'}}) + '\n' +
                 json.dumps({'id': 'dec-2', 'at': '2026-11-21T09:00:00Z', 'kind': 'DRAFT_CHECKED'}) + '\n{torn')
             (meta / 'decision-reviews.ndjson').write_text(
-                json.dumps({'decision': 'dec-1', 'assessment': 'AGREE', 'reason': 'r'}) + '\n')
+                json.dumps({'decision': 'dec-1', 'assessment': 'AGREE', 'reason': 'r', 'at': '2026-11-21T11:00:00Z'}) + '\n')
             with open(meta / 'decisions.ndjson', 'a') as f:
                 f.write('\n' + json.dumps({'id': 'T1-A#2', 'at': '2026-11-21T08:00:00Z', 'follows': 'review of dec-1 at x'}) + '\n')
             value = decisions_data(root)['data']
             self.assertEqual([d['entry']['id'] for d in value['decisions']], ['dec-2', 'dec-1', 'T1-A#2'])
             self.assertEqual(value['unreviewed'], 1)
             self.assertEqual(value['decisions'][1]['reviews'][0]['assessment'], 'AGREE')
+            # T6-Y: the checker's agreement with the reviews, newest day and all
+            self.assertEqual(value['agreement'], ["2026-11-21: the checker's outcome held in 1 of 1 scored; wrong: none",
+                                                  "all: the checker's outcome held in 1 of 1 scored"])
 
     def test_no_records_is_empty_not_an_error(self):
         import tempfile

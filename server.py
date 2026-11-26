@@ -89,8 +89,11 @@ def decisions_data(root=None):
         waiting = lambda d: d['needs_review'] and not d['reviews']
         rows.sort(key=lambda d: d['entry'].get('at', ''), reverse=True)
         rows.sort(key=lambda d: not waiting(d))
+        # T6-Y: how often the checker's outcome held against the reviews, newest day and all (review_decisions --agreement)
+        agreement = reviews.agreement_text(reviews.agreement(root, ds=loaded)).splitlines()
         return {'ok': True, 'data': {'source': 'data/*/meta/decisions.ndjson and .claude-memory/decisions.ndjson',
-                'decisions': rows, 'unreviewed': sum(1 for d in rows if waiting(d))}}
+                'decisions': rows, 'unreviewed': sum(1 for d in rows if waiting(d)),
+                'agreement': agreement[-2:] if len(agreement) > 1 else agreement}}
     except (OSError, ValueError) as error:
         return {'ok': False, 'error': str(error)}
 
