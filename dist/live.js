@@ -49,7 +49,7 @@ function render(){
  const unavailable=k=>snapshot[k]&&!snapshot[k].ok?panel('Source unavailable',empty(snapshot[k].error)):'';
  let html='';
  if(view==='runtime'){
-  const metrics=[['Cycle',status?.cycleName??'No cycle'],['Score',status?.score!=null?status.score.toFixed(3):'—'],['Merged',live?.merged??'—'],['Open conflicts',Array.isArray(conflicts)?conflicts.length:'—']];
+  const metrics=[['Cycle',status?.cycleName??'No cycle'],['Journal revision',status?.journalRevision??'—'],['Score',status?.score!=null?status.score.toFixed(3):'—'],['Merged',live?.merged??'—'],['Open conflicts',Array.isArray(conflicts)?conflicts.length:'—']];
   html=`<div class="stats">${metrics.map(([t,n])=>`<div class="stat"><div class="label">${esc(t)}</div><strong style="font-size:22px;overflow-wrap:anywhere">${esc(n)}</strong></div>`).join('')}</div>`;
   html+=panel('Current work',`<h3>${esc(status?.currentSubGoalDescription||live?.workingOn||'No current subgoal reported')}</h3><p>${esc(status?.goalProgress)} · ${esc(status?.mutationState)}</p>`);
   html+=panel('Current goal',`<p style="white-space:pre-wrap">${esc(status?.currentGoalDescription||'No goal reported')}</p>`);
