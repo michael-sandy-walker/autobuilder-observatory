@@ -546,6 +546,9 @@ class Handler(SimpleHTTPRequestHandler):
             result['nudges'] = {'ok': True, 'data': nudges()}
             result['meta'] = {'ok': True, 'data': collect()}
             self.send_json(result)
+        elif self.path == '/api/knowledge':
+            # On request only: answering replays the project's journal and reads its files.
+            self.send_json(read_endpoint(self.server.backends['run'], '/autobuilder/knowledge'))
         elif self.path.startswith('/api/'):
             self.send_error(404)
         else:
