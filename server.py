@@ -1,19 +1,20 @@
 """Local Observatory host and bounded, read-only proxy for Autobuilder APIs. Its writes: a review appended beside one of
 Autobuilder's decisions (POST /api/reviews, then followed at once, T6-X), an operator's finding handed to Autobuilder
-(POST /api/findings, T4-FJ), and a request for a Claude session's recommendation (POST /api/nudges, M-H)."""
+(POST /api/findings, T4-FJ), a request for a Claude session's recommendation (POST /api/nudges, M-H), and the operator's
+decisions on the providers of the live run's project (POST /api/capabilities, T4-MO), which the run's kernel accepts or not."""
 from meta import collect, document
 import argparse
 import os
 import json
 import importlib.util
 from collections import Counter
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROUTES = {
     'home': ('home', '/home/state'),
@@ -23,6 +24,7 @@ ROUTES = {
     'goals': ('run', '/autobuilder/goals/tree'),
     'imports': ('run', '/autobuilder/inputs/imports'),
     'conflicts': ('run', '/autobuilder/inputs/conflicts'),
+    'capabilities': ('run', '/autobuilder/capabilities'),
 }
 
 
@@ -34,6 +36,44 @@ def read_endpoint(base, path):
                 raise ValueError('Response exceeded size limit')
             return {'ok': True, 'data': json.loads(body) if body else None}
     except (HTTPError, URLError, TimeoutError, ValueError, OSError) as error:
+        return {'ok': False, 'error': str(error)}
+
+
+# T4-MO: what the operator may ask of a provider, with the run's endpoint and the parameters it takes.
+PROVIDER_ACTIONS = {
+    'propose': ('proposals', ('jar',)),
+    'propose-installed': ('proposals/installed', ('capability',)),
+    'certify': ('certifications', ('capability',)),
+    'promote': ('promotions', ('capability', 'reason')),
+    'withdraw': ('withdrawals', ('capability', 'reason')),
+    'roll-back': ('rollbacks', ('capability', 'reason')),
+}
+
+
+def provider_action(body, base):
+    """T4-MO: one decision of the operator on a provider, handed to the live run. The run's answer comes back as it is:
+    what was done, or why its kernel refused it."""
+    try:
+        value = json.loads(body or b'{}')
+        path, names = PROVIDER_ACTIONS[value.get('action')]
+        given = {name: str(value.get(name) or '').strip() for name in names}
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return {'ok': False, 'error': 'no such action'}
+    missing = [name for name in names if not given[name]]
+    if missing:
+        return {'ok': False, 'error': f'{missing[0]} is missing'}
+    try:
+        with urlopen(Request(f'{base}/autobuilder/capabilities/{path}?{urlencode(given)}', b''), timeout=60) as reply:
+            return {'ok': True, 'data': json.loads(reply.read())}
+    except HTTPError as refused:
+        try:
+            said = json.loads(refused.read())
+            proposals = [p.get('refusedBecause') for p in said.get('proposals') or [] if p.get('refusedBecause')]
+            why = said.get('refusedBecause') or said.get('message') or '; '.join(proposals) or f'HTTP {refused.code}'
+        except (ValueError, AttributeError):
+            why = f'HTTP {refused.code}'
+        return {'ok': False, 'error': why}
+    except (URLError, TimeoutError, ValueError, OSError) as error:
         return {'ok': False, 'error': str(error)}
 
 
@@ -195,6 +235,11 @@ def append_review(body, root=None, follow=None):
                              project=project, revises=value.get('revises') or None)
         if follow is None and root is None:
             follow = request_follow
+        kind = next((d['entry'].get('kind') for d in reviews.load(root) if d['entry'].get('id') == rec['decision']
+                     and (project is None or d['project'] == project)), None)
+        if str(kind).startswith('CAPABILITY_'):
+            follow = lambda _: {'state': 'not followed', 'why': 'recorded only: what is in use is changed in the '
+                                                                'Providers view'}
         if follow is not None:
             rec = {**rec, 'follow': follow(project or reviews.resolve(rec['decision'], rec['assessment'],
                                                                         rec['reason'], root)['project'])}
@@ -508,9 +553,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        writes = {'/api/reviews': append_review, '/api/findings': start_finding, '/api/nudges': append_nudge}
+        writes = {'/api/reviews': append_review, '/api/findings': start_finding, '/api/nudges': append_nudge,
+                  '/api/capabilities': lambda body: provider_action(body, self.server.backends['run'])}
         if self.path not in writes:
             self.send_error(404)
+            return
+        # Another site's page can send a form here, but not JSON: that needs a permission this server never gives.
+        if self.path == '/api/capabilities' and not str(self.headers.get('Content-Type')).startswith('application/json'):
+            self.send_error(415)
             return
         length = int(self.headers.get('Content-Length') or 0)
         body = self.rfile.read(min(length, 64 * 1024))

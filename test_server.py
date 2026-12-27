@@ -1,3 +1,4 @@
+import json
 import unittest
 from io import BytesIO
 from unittest.mock import patch
@@ -365,6 +366,87 @@ class FollowDetailTest(unittest.TestCase):
         self.assertEqual(got[0]['roadmap'], ['- **reviewed: op agreed with decision `T4-AA#2`.** Right: a duplicate'])
 
 
+PROVIDERS = {'directory': '/x', 'jars': ['a.jar', 'new.jar'], 'installed': [
+    {'capability': 'autobuilder:evolution-reasoning@1', 'description': 'reasons first'}], 'registered': [
+    {'capability': 'autobuilder:evolution@1', 'status': 'ACTIVE', 'description': 'own', 'certification': {'state': 'certified'}},
+    {'capability': 'x:a@1', 'status': 'CERTIFIED', 'description': 'd', 'proposedInTheLoop': False, 'decidedInTheLoop': False,
+     'provenance': {'jar': 'a.jar', 'proposedBy': 'operator'}, 'certification': {'state': 'certified', 'why': '3 of 3', 'report': {
+         'at': '2026-12-28T00:00:00Z', 'comparedWith': None, 'model': 'm', 'tasks': [{'cycle': 'c1', 'builtIn': None,
+             'candidate': {'answer': 'changes', 'build': 'COMPILE_OK', 'verdict': 'ACCEPTED', 'evaluatorMessage': '<b>fine</b>'}}]}}},
+    {'capability': 'x:b@1', 'status': 'ACTIVE', 'description': 'd', 'proposedInTheLoop': True, 'decidedInTheLoop': True,
+     'provenance': {'jar': 'b.jar', 'proposedBy': 'autobuilder'}, 'certification': {'state': 'refused', 'why': 'worse'},
+     'inUse': {'since': '2026-12-28T00:00:00Z', 'attempts': 3, 'accepted': 1, 'replaced': 'autobuilder:evolution@1',
+               'replacedAttempts': 5, 'replacedAccepted': 4}}]}
+
+
+class ProviderActionTest(unittest.TestCase):
+    """T4-MO: a decision on a provider reaches the run with exactly its parameters, and the run's refusal comes back."""
+
+    def ask(self, body, status=200, reply=None):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from server import provider_action
+        asked = []
+
+        class Run(BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked.append(self.path)
+                said = json.dumps(reply or {'ok': True}).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+
+            def log_message(self, *args):
+                pass
+        run = HTTPServer(('127.0.0.1', 0), Run)
+        threading.Thread(target=run.serve_forever, daemon=True).start()
+        try:
+            return provider_action(json.dumps(body).encode(), f'http://127.0.0.1:{run.server_port}'), asked
+        finally:
+            run.shutdown()
+            run.server_close()
+
+    def test_a_promotion_reaches_the_run(self):
+        got, asked = self.ask({'action': 'promote', 'capability': 'x:a@1', 'reason': 'as good & faster', 'jar': 'ignored'})
+        self.assertTrue(got['ok'])
+        self.assertEqual(asked, ['/autobuilder/capabilities/promotions?capability=x%3Aa%401&reason=as+good+%26+faster'])
+
+    def test_a_refusal_says_why(self):
+        got, _ = self.ask({'action': 'withdraw', 'capability': 'x:a@1', 'reason': 'r'}, 400,
+                          {'ok': False, 'refusedBecause': 'not possible while the version is REVOKED'})
+        self.assertEqual(got, {'ok': False, 'error': 'not possible while the version is REVOKED'})
+        got, _ = self.ask({'action': 'propose', 'jar': 'a.jar'}, 400,
+                          {'ok': False, 'proposals': [{'refusedBecause': 'this version is already registered'}]})
+        self.assertEqual(got['error'], 'this version is already registered')
+
+    def test_nothing_else_reaches_the_run(self):
+        for body in ({'action': 'revocations', 'capability': 'x:a@1', 'reason': 'r'}, {'action': 'promote', 'capability': 'x:a@1'},
+                     {'action': ['promote']}, []):
+            got, asked = self.ask(body)
+            self.assertFalse(got['ok'], body)
+            self.assertEqual(asked, [], body)
+
+    def test_a_page_of_another_site_cannot_decide(self):
+        import threading
+        from functools import partial
+        from http.server import ThreadingHTTPServer
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        from server import Handler
+        page = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory='.'))
+        page.backends = {'run': 'http://127.0.0.1:9', 'home': 'http://127.0.0.1:9'}
+        threading.Thread(target=page.serve_forever, daemon=True).start()
+        try:
+            with self.assertRaises(HTTPError) as refused:
+                urlopen(Request(f'http://127.0.0.1:{page.server_port}/api/capabilities', b'{"action":"promote"}',
+                                {'Content-Type': 'text/plain'}), timeout=5)
+            self.assertEqual(refused.exception.code, 415)
+        finally:
+            page.shutdown()
+            page.server_close()
+
+
 class PageDrawsTest(unittest.TestCase):
     """2026-11-25: a helper inserted inside another function left 'Own decisions' unable to draw ('data unavailable')
     while every syntax check passed. The page is drawn here against a snapshot with a reviewed decision, a follow-up
@@ -387,7 +469,9 @@ class PageDrawsTest(unittest.TestCase):
                  'tickets': ['T4-AA'], 'decision': "appended the review by op's disagree to T4-AA", 'why': 'r',
                  'follows': 'review of T4-AA#1 at 2026-11-25T18:20:35+00:00'},
                 {'id': 'T4-AA#3', 'at': '2026-11-25T19:00:00Z', 'kind': 'TICKET_CREATED', 'on': 'T4-AB: y',
-                 'tickets': ['T4-AB'], 'decision': 'created T4-AB', 'why': 'w'}]) + '\n')
+                 'tickets': ['T4-AB'], 'decision': 'created T4-AB', 'why': 'w'},
+                {'id': '2026-12-28_00-00-00#1', 'at': '2026-12-28T00:00:00Z', 'kind': 'CAPABILITY_WITHDRAWN', 'on': 'x:b@1',
+                 'tickets': [], 'decision': 'withdrawn', 'why': 'w'}]) + '\n')
             (own / 'decision-reviews.ndjson').write_text(json.dumps(
                 {'decision': 'T4-AA#1', 'assessment': 'DISAGREE', 'reason': 'r', 'reviewer': 'op',
                  'at': '2026-11-25T18:20:35+00:00'}) + '\n')
@@ -398,6 +482,7 @@ class PageDrawsTest(unittest.TestCase):
                     'nudgeWatch': {'ok': True, 'data': {'watching': True, 'since': 1}},
                     'nudges': {'ok': True, 'data': [{'decision': 'T4-AA#3', 'project': 'autobuilder-roadmap',
                                                      'at': '2026-11-25T19:01:00+00:00', 'answered': False}]},
+                    'capabilities': {'ok': True, 'data': PROVIDERS},
                     'meta': {'ok': False, 'error': 'not read in this test'}}
             snap['decisions']['data']['decisions'][0]['recommendation'] = {
                 'assessment': 'AGREE', 'reason': 'r', 'by': 'a session', 'at': '2026-11-25T17:00:00+00:00'}

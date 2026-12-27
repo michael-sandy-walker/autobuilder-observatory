@@ -36,7 +36,10 @@ status follows the authoritative marker, preserving distinct closure kinds. Rece
 evaluations, and signal evidence. These views cover the backend's recent event
 window, not its full persisted history. Import conflicts show receiving and imported
 values. Decisions and model consultations use existing Autobuilder controls.
-The views of a run never change a project. Its writes are three, all in Own decisions: a review appended beside a
+Providers lists the live run's capability providers (`/autobuilder/capabilities`) and is the one view of a run that changes its
+project: propose, test again, promote, withdraw and put back in use are posted to `/api/capabilities`, which hands exactly
+these to the run; the run's kernel accepts or refuses them, and the page shows which.
+The other views of a run never change a project. The remaining writes are three, all in Own decisions: a review appended beside a
 decision (then carried out by Autobuilder, below), a finding handed to Autobuilder (which investigates it with its
 model), and a nudge asking a Claude session for a recommendation.
 
